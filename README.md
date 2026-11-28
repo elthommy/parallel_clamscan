@@ -99,6 +99,7 @@ uv run pclamscan /data --clamscan /opt/clamav/bin/clamscan
 | `--batch-files N` | `5000` | Maximum number of files in one batch (one `clamscan` run). |
 | `--batch-mb N` | `2048` | Maximum total size of one batch, in MiB. A batch is closed as soon as it hits either limit. |
 | `--json-report PATH` | – | Also write the full report as JSON to `PATH`. |
+| `--log-progress-interval SECONDS` | `60` | When stderr is not a terminal, write a progress line every `SECONDS`. `0` disables it. |
 | `--clamscan PATH` | `clamscan` | The `clamscan` executable, looked up on `PATH`. |
 | `-- ARGS...` | – | Extra arguments passed unchanged to every `clamscan` run. |
 
@@ -112,6 +113,11 @@ When stderr is a terminal, a progress line is redrawn every 0.5 s:
 
 The second number is how many files the producer has found so far. A trailing `+`
 means it is still walking the folders, so the total can still grow.
+
+When stderr is not a terminal (redirected to a log file, a pipe, cron or journald),
+the same line is instead written as a plain line every `--log-progress-interval`
+seconds (default 60), plus once at the end, with no cursor control codes. Use
+`--log-progress-interval 0` to turn it off.
 
 At the end, a summary is printed on stdout:
 
@@ -235,7 +241,7 @@ Paths that are not valid UTF-8 are kept losslessly as `\udcXX` escapes.
 3. **Aggregator** (`aggregator.py`, main thread)
    - Reads the result queue and adds each result into a `Report` as it arrives. It
      stops once it has received one sentinel from every worker.
-   - Redraws the progress line. When everything is done, the CLI prints the summary
+   - Redraws the progress line (or, in a log, appends one every `--log-progress-interval` seconds). When everything is done, the CLI prints the summary
      and writes the JSON report.
 
 ### Parsing clamscan output

@@ -1,6 +1,9 @@
 import io
 import json
 import queue
+import types
+
+import pytest
 
 from parallel_clamscan.aggregator import Aggregator, format_summary, write_json
 from parallel_clamscan.models import BatchResult, Detection, ProducerStats, Report, ScanError
@@ -10,12 +13,13 @@ def _result(batch_id, scanned, detections=(), errors=()):
     return BatchResult(batch_id, scanned, 100, scanned, list(detections), list(errors), 1.5, 0)
 
 
-def _run(items, n_workers, progress=None):
+def _run(items, n_workers, progress=None, **kwargs):
     q = queue.Queue()
     for item in items:
         q.put(item)
     report = Report(folders=["/data"], workers=n_workers)
-    return Aggregator(q, n_workers, report, ProducerStats(files=5, done=True), progress).run()
+    stats = ProducerStats(files=5, done=True)
+    return Aggregator(q, n_workers, report, stats, progress, **kwargs).run()
 
 
 def test_aggregator_merges_until_all_sentinels():
@@ -36,9 +40,54 @@ def test_aggregator_merges_until_all_sentinels():
     assert [b["id"] for b in report.to_dict()["batches"]] == [0, 1]
 
 
-def test_aggregator_draws_progress():
+class _FakeTerminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
+def test_aggregator_draws_live_progress_on_terminal():
+    out = _FakeTerminal()
+    _run([_result(0, 5), None], n_workers=1, progress=out)
+    assert "\r\033[K" in out.getvalue()
+    assert "scanned 5/5 files" in out.getvalue()
+
+
+def test_aggregator_writes_plain_progress_lines_when_not_a_terminal():
     out = io.StringIO()
     _run([_result(0, 5), None], n_workers=1, progress=out)
+    lines = out.getvalue().splitlines()
+    assert "\r" not in out.getvalue() and "\033" not in out.getvalue()
+    assert lines[-1].startswith("[pclamscan] scanned 5/5 files")
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "clock", "expected_lines"),
+    [
+        # Default 60 s: drawn at 100 and 161, skipped at 130 and 162, final line at 163.
+        ({}, [100.0, 130.0, 161.0, 162.0, 163.0], 3),
+        # 10 s: drawn at 100, 111 and 122, skipped at 105, final line at 123.
+        ({"log_interval": 10}, [100.0, 105.0, 111.0, 122.0, 123.0], 4),
+    ],
+)
+def test_aggregator_log_progress_is_throttled(monkeypatch, kwargs, clock, expected_lines):
+    ticks = iter(clock)
+    fake_time = types.SimpleNamespace(monotonic=lambda: next(ticks))
+    monkeypatch.setattr("parallel_clamscan.aggregator.time", fake_time)
+    out = io.StringIO()
+    items = [_result(0, 1), _result(1, 1), _result(2, 1), None]
+    _run(items, n_workers=1, progress=out, **kwargs)
+    assert len(out.getvalue().splitlines()) == expected_lines
+
+
+def test_aggregator_log_interval_zero_disables_log_progress():
+    out = io.StringIO()
+    _run([_result(0, 5), None], n_workers=1, progress=out, log_interval=0)
+    assert out.getvalue() == ""
+
+
+def test_aggregator_log_interval_zero_keeps_live_progress():
+    out = _FakeTerminal()
+    _run([_result(0, 5), None], n_workers=1, progress=out, log_interval=0)
     assert "scanned 5/5 files" in out.getvalue()
 
 
