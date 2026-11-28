@@ -24,6 +24,18 @@ def test_parse_args_rejects_result_hiding_options(fake_clamscan, tmp_path, capsy
     assert "not supported" in capsys.readouterr().err
 
 
+def test_parse_args_log_progress_interval(fake_clamscan, tmp_path, capsys):
+    args, _ = parse_args([str(tmp_path), "--clamscan", fake_clamscan])
+    assert args.log_progress_interval == 60
+    args, _ = parse_args(
+        [str(tmp_path), "--clamscan", fake_clamscan, "--log-progress-interval", "300"]
+    )
+    assert args.log_progress_interval == 300
+    with pytest.raises(SystemExit):
+        parse_args([str(tmp_path), "--clamscan", fake_clamscan, "--log-progress-interval", "-1"])
+    assert "--log-progress-interval must be >= 0" in capsys.readouterr().err
+
+
 def test_result_hiding_options_ignores_other_args():
     assert result_hiding_options(["-d", "/db/io", "--include=x.io", "--max-filesize=1M"]) == []
 

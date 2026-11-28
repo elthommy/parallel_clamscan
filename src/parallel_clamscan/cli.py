@@ -11,6 +11,7 @@ import threading
 from typing import TextIO
 
 from parallel_clamscan.aggregator import (
+    DEFAULT_LOG_PROGRESS_INTERVAL_S,
     Aggregator,
     default_progress_stream,
     format_summary,
@@ -69,6 +70,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--json-report", metavar="PATH", help="write a JSON report to PATH")
     parser.add_argument(
+        "--log-progress-interval",
+        type=int,
+        default=DEFAULT_LOG_PROGRESS_INTERVAL_S,
+        metavar="SECONDS",
+        help="when stderr is not a terminal, print a progress line every SECONDS; "
+        "0 disables it (default: %(default)s)",
+    )
+    parser.add_argument(
         "--clamscan", default="clamscan", help="clamscan executable (default: %(default)s)"
     )
     return parser
@@ -85,6 +94,8 @@ def parse_args(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     args = parser.parse_args(argv)
     if args.workers < 1 or args.batch_files < 1 or args.batch_mb < 1:
         parser.error("--workers, --batch-files and --batch-mb must be >= 1")
+    if args.log_progress_interval < 0:
+        parser.error("--log-progress-interval must be >= 0")
     hiding = result_hiding_options(extra)
     if hiding:
         parser.error(
@@ -139,7 +150,9 @@ def scan(args: argparse.Namespace, extra: list[str], progress: TextIO | None) ->
     stop = threading.Event()
     stats = ProducerStats()
     report = Report(folders=[os.path.abspath(f) for f in args.folders], workers=args.workers)
-    aggregator = Aggregator(result_queue, args.workers, report, stats, progress)
+    aggregator = Aggregator(
+        result_queue, args.workers, report, stats, progress, args.log_progress_interval
+    )
     threads = _start_threads(args, extra, task_queue, result_queue, stop, stats)
     try:
         aggregator.run()

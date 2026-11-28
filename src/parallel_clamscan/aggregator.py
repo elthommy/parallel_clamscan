@@ -12,6 +12,7 @@ from parallel_clamscan.models import BatchResult, ProducerStats, Report, ScanErr
 
 _GET_TIMEOUT_S = 0.2
 _PROGRESS_INTERVAL_S = 0.5
+DEFAULT_LOG_PROGRESS_INTERVAL_S = 60
 _MAX_LISTED_ERRORS = 20
 
 
@@ -44,13 +45,21 @@ class Aggregator:
         report: Report,
         stats: ProducerStats | None = None,
         progress: TextIO | None = None,
+        log_interval: float = DEFAULT_LOG_PROGRESS_INTERVAL_S,
     ) -> None:
-        """Set up an aggregator; ``progress`` is where the live line is drawn."""
+        """Set up an aggregator; ``progress`` is where status is written.
+
+        On a terminal the status line is redrawn in place every 0.5 s. On
+        anything else (a log file, a pipe, journald) a plain status line is
+        appended every ``log_interval`` seconds instead; 0 disables it.
+        """
         self.result_queue = result_queue
         self.n_workers = n_workers
         self.report = report
         self.stats = stats
-        self.progress = progress
+        self._live = _is_terminal(progress)
+        self.progress = progress if self._live or log_interval > 0 else None
+        self._interval = _PROGRESS_INTERVAL_S if self._live else log_interval
         self._sentinels = 0
         self._last_draw = 0.0
 
@@ -65,7 +74,7 @@ class Aggregator:
             self._handle(item)
             self._draw()
         self._draw(force=True)
-        if self.progress is not None:
+        if self.progress is not None and self._live:
             self.progress.write("\n")
         return self.report
 
@@ -79,13 +88,22 @@ class Aggregator:
             self.report.add(item)
 
     def _draw(self, force: bool = False) -> None:
-        """Redraw the progress line, throttled."""
+        """Redraw the progress line (terminal) or append one (log), throttled."""
         now = time.monotonic()
-        if self.progress is None or (not force and now - self._last_draw < _PROGRESS_INTERVAL_S):
+        if self.progress is None or (not force and now - self._last_draw < self._interval):
             return
         self._last_draw = now
-        self.progress.write("\r\033[K" + progress_line(self.report, self.stats))
+        line = progress_line(self.report, self.stats)
+        self.progress.write("\r\033[K" + line if self._live else line + "\n")
         self.progress.flush()
+
+
+def _is_terminal(stream: TextIO | None) -> bool:
+    """Return True when ``stream`` is an interactive terminal."""
+    try:
+        return stream is not None and stream.isatty()
+    except (AttributeError, ValueError):
+        return False
 
 
 def progress_line(report: Report, stats: ProducerStats | None) -> str:
@@ -155,5 +173,5 @@ def write_json(report: Report, path: str) -> None:
 
 
 def default_progress_stream() -> TextIO | None:
-    """Return stderr when it is a terminal, else None (no progress line)."""
-    return sys.stderr if sys.stderr.isatty() else None
+    """Return stderr, where progress goes (live on a terminal, periodic otherwise)."""
+    return sys.stderr
